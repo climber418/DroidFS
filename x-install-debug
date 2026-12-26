@@ -1,0 +1,51 @@
+#!/bin/bash
+
+#!/bin/bash
+
+APK="app/build/outputs/apk/debug/app-debug.apk"
+# ========== 在这里修改你的包名和启动Activity ==========
+PACKAGE_ACTIVITY="com.langrasp.masternumber/.MainActivity"
+# ======================================================
+
+# 检查apk是否存在
+if [ ! -f "$APK" ]; then
+    echo "❌ APK 文件不存在: $APK"
+    exit 1
+fi
+
+# 获取设备列表，过滤表头，只保留状态为device的设备
+DEVICES=($(adb devices | awk '$2 == "device" {print $1}'))
+CNT=${#DEVICES[@]}
+
+if [ $CNT -eq 0 ]; then
+    echo "❌ 没有找到任何 adb 设备，请检查设备连接"
+    exit 1
+elif [ $CNT -eq 1 ]; then
+    TARGET=${DEVICES[0]}
+    echo "✅ 检测到单设备: $TARGET"
+else
+    echo "🔍 检测到多台设备，请选择序号："
+    for ((i=0; i<CNT; i++)); do
+        echo "[$i] ${DEVICES[$i]}"
+    done
+#   read -p "请输入设备序号: " SEL
+#   if ! [[ "$SEL" =~ ^[0-9]+$ ]] || [ "$SEL" -lt 0 ] || [ "$SEL" -ge "$CNT" ]; then
+#       echo "❌ 无效序号"
+#       exit 1
+#   fi
+    SEL=0 # 强行置0
+    TARGET=${DEVICES[$SEL]}
+fi
+
+echo "🚀 开始安装到设备【$TARGET】..."
+adb -s "$TARGET" install -r "$APK"
+
+# 判断上一条命令（install）是否成功
+if [ $? -eq 0 ]; then
+    echo "✅ APK安装成功，正在拉起App..."
+    adb -s "$TARGET" shell am start -n "$PACKAGE_ACTIVITY"
+else
+    echo "❌ APK安装失败，不启动App"
+    exit 1
+fi
+

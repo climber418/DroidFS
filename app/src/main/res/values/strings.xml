@@ -307,4 +307,60 @@
     <string name="query_failure">failed to query %1$s</string>
     <string name="rw_open_failure">can\'t open %1$s in read-write mode</string>
     <string name="write_failed">failed to write to %1$s: %2$d</string>
+
+    <!-- Drawer navigation -->
+    <string name="drawer_search_hint">Search</string>
+    <string name="drawer_section_tools">Media tools</string>
+    <string name="drawer_user_name">Local user</string>
+    <string name="tool_droidfs">DroidFS</string>
+    <string name="tool_slim_browser">SlimBrowser</string>
+    <string name="tool_downloader">Downloader · m3u8</string>
+    <string name="tool_cloud_drive">CloudDrive · 189</string>
+    <string name="tool_grid_player">GridPlayer</string>
+    <string name="tool_tiny_cut">TinyCut · trim MP4</string>
+    <string name="grid_count_1">1 grid</string>
+    <string name="grid_count_2">2 grids</string>
+    <string name="grid_count_4">4 grids</string>
+
+    <!-- SlimBrowser -->
+    <string name="slim_browser_url_hint">https://</string>
+    <string name="slim_browser_go">Go</string>
+    <string name="slim_browser_home_url">https://cn.bing.com</string>
+    <string name="slim_browser_page_error">Failed to load page: %s</string>
+
+    <!-- Downloader -->
+    <string name="downloader_url_hint">m3u8 playlist URL</string>
+    <string name="downloader_name_hint">File name</string>
+    <string name="downloader_start">Download</string>
+    <string name="downloader_note">Only unencrypted MPEG-TS HLS streams are supported.</string>
+    <string name="downloader_url_empty">Please enter a m3u8 URL</string>
+    <string name="downloader_downloading">Downloading segment %1$d / %2$d</string>
+    <string name="downloader_finished">Saved to %s</string>
+    <string name="downloader_failed">Download failed: %s</string>
+    <string name="downloader_unsupported_encryption">Encrypted (EXT-X-KEY) playlists are not supported</string>
+    <string name="downloader_no_segments">No segment found in playlist</string>
+
+    <!-- CloudDrive -->
+    <string name="cloud_drive_title">CloudDrive · China Telecom 189</string>
+    <string name="cloud_drive_message">This entry is a placeholder. China Telecom 189 cloud requires account authorization and private APIs which are not connected yet.</string>
+    <string name="cloud_drive_login">Sign in (not available yet)</string>
+
+    <!-- GridPlayer -->
+    <string name="grid_player_pick">Choose video</string>
+    <string name="grid_player_clear">Clear</string>
+    <string name="grid_player_cell_hint">Tap to choose a video</string>
+    <string name="grid_player_all_busy">All screens are busy</string>
+
+    <!-- TinyCut -->
+    <string name="tiny_cut_pick">Choose video</string>
+    <string name="tiny_cut_start">Start (mm:ss)</string>
+    <string name="tiny_cut_end">End (mm:ss)</string>
+    <string name="tiny_cut_export">Trim and export</string>
+    <string name="tiny_cut_exporting">Exporting…</string>
+    <string name="tiny_cut_duration">Duration: %s</string>
+    <string name="tiny_cut_success">Saved to %s</string>
+    <string name="tiny_cut_failed">Export failed: %s</string>
+    <string name="tiny_cut_invalid_time">Invalid time format</string>
+    <string name="tiny_cut_time_range">End time must be after start time</string>
+    <string name="tiny_cut_no_video">No video selected</string>
 </resources>

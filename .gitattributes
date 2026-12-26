@@ -1,0 +1,19 @@
+# 统一策略：仓库内一律存 LF，检出到任何平台也用 LF（构建在 Linux 沙箱里跑脚本）
+* text=auto eol=lf
+
+# 必须在 shell 里执行的脚本，强制 LF
+*.sh            text eol=lf
+gradlew         text eol=lf
+x-build         text eol=lf
+x-install-debug text eol=lf
+
+# Windows 批处理必须 CRLF
+*.bat           text eol=crlf
+*.cmd           text eol=crlf
+
+# 二进制，禁止任何转换
+*.png binary
+*.jpg binary
+*.jar binary
+*.so  binary
+*.apk binary

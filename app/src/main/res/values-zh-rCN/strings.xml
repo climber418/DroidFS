@@ -266,4 +266,60 @@
     <string name="export_failed_export">导出文件失败</string>
     <string name="export_mem">导出至内存</string>
     <string name="export_disk">导出至磁盘</string>
+
+    <!-- 侧边抽屉 -->
+    <string name="drawer_search_hint">搜索</string>
+    <string name="drawer_section_tools">媒体工具</string>
+    <string name="drawer_user_name">本地用户</string>
+    <string name="tool_droidfs">DroidFS</string>
+    <string name="tool_slim_browser">SlimBrowser</string>
+    <string name="tool_downloader">Downloader · m3u8</string>
+    <string name="tool_cloud_drive">CloudDrive · 189</string>
+    <string name="tool_grid_player">GridPlayer</string>
+    <string name="tool_tiny_cut">TinyCut · 剪辑 MP4</string>
+    <string name="grid_count_1">1 方格</string>
+    <string name="grid_count_2">2 方格</string>
+    <string name="grid_count_4">4 方格</string>
+
+    <!-- SlimBrowser -->
+    <string name="slim_browser_url_hint">https://</string>
+    <string name="slim_browser_go">前往</string>
+    <string name="slim_browser_home_url">https://cn.bing.com</string>
+    <string name="slim_browser_page_error">页面加载失败: %s</string>
+
+    <!-- Downloader -->
+    <string name="downloader_url_hint">m3u8 播放列表地址</string>
+    <string name="downloader_name_hint">文件名</string>
+    <string name="downloader_start">开始下载</string>
+    <string name="downloader_note">当前仅支持未加密的 MPEG-TS 形式 HLS 流。</string>
+    <string name="downloader_url_empty">请输入 m3u8 地址</string>
+    <string name="downloader_downloading">正在下载分片 %1$d / %2$d</string>
+    <string name="downloader_finished">已保存到 %s</string>
+    <string name="downloader_failed">下载失败: %s</string>
+    <string name="downloader_unsupported_encryption">暂不支持加密（EXT-X-KEY）播放列表</string>
+    <string name="downloader_no_segments">播放列表中没有分片</string>
+
+    <!-- CloudDrive -->
+    <string name="cloud_drive_title">CloudDrive · 中国电信189</string>
+    <string name="cloud_drive_message">此处为入口占位。天翼云盘需要账号授权与私有接口，尚未接入。</string>
+    <string name="cloud_drive_login">登录（暂未开放）</string>
+
+    <!-- GridPlayer -->
+    <string name="grid_player_pick">选择视频</string>
+    <string name="grid_player_clear">清空</string>
+    <string name="grid_player_cell_hint">点击选择视频</string>
+    <string name="grid_player_all_busy">所有画面都已被占用</string>
+
+    <!-- TinyCut -->
+    <string name="tiny_cut_pick">选择视频</string>
+    <string name="tiny_cut_start">开始（mm:ss）</string>
+    <string name="tiny_cut_end">结束（mm:ss）</string>
+    <string name="tiny_cut_export">裁剪并导出</string>
+    <string name="tiny_cut_exporting">正在导出…</string>
+    <string name="tiny_cut_duration">时长：%s</string>
+    <string name="tiny_cut_success">已保存到 %s</string>
+    <string name="tiny_cut_failed">导出失败: %s</string>
+    <string name="tiny_cut_invalid_time">时间格式不正确</string>
+    <string name="tiny_cut_time_range">结束时间必须大于开始时间</string>
+    <string name="tiny_cut_no_video">未选择视频</string>
 </resources>

@@ -9,9 +9,12 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.GravityCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 import sushi.hardcore.droidfs.Constants.DEFAULT_VOLUME_KEY
@@ -34,6 +37,8 @@ class MainActivity : BaseActivity(), VolumeAdapter.Listener {
     }
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var toolbar: MaterialToolbar
+    private lateinit var appDrawer: AppDrawer
     private lateinit var volumeDatabase: VolumeDatabase
     private lateinit var volumeManager: VolumeManager
     private lateinit var volumeAdapter: VolumeAdapter
@@ -59,7 +64,9 @@ class MainActivity : BaseActivity(), VolumeAdapter.Listener {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        setSupportActionBar(findViewById(R.id.toolbar))
+        toolbar = findViewById(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        appDrawer = AppDrawer(this, binding.drawerLayout, binding.drawerContent, Tool.DROIDFS)
         if (sharedPrefs.getBoolean("applicationFirstOpening", true)) {
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.warning)
@@ -80,6 +87,9 @@ class MainActivity : BaseActivity(), VolumeAdapter.Listener {
                 .show()
         }
         explorerRouter = ExplorerRouter(this, intent)
+        if (explorerRouter.pickMode || explorerRouter.dropMode) {
+            binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
+        }
         volumeManager = (application as VolumeManagerApp).volumeManager
         volumeDatabase = VolumeDatabase(this)
         volumeAdapter = VolumeAdapter(
@@ -373,7 +383,19 @@ class MainActivity : BaseActivity(), VolumeAdapter.Listener {
             }
         }
         menu.findItem(R.id.rename).isVisible = onlyOneAndWriteable && !volumeManager.isOpen(volumeAdapter.volumes[volumeAdapter.selectedItems.first()])
-        supportActionBar?.setDisplayHomeAsUpEnabled(isSelecting || explorerRouter.pickMode || explorerRouter.dropMode)
+        val showBack = isSelecting || explorerRouter.pickMode || explorerRouter.dropMode
+        toolbar.setNavigationIcon(if (showBack) R.drawable.icon_back else R.drawable.icon_menu)
+        toolbar.setNavigationOnClickListener {
+            if (showBack) {
+                if (explorerRouter.pickMode || explorerRouter.dropMode) {
+                    finish()
+                } else {
+                    unselectAll()
+                }
+            } else {
+                binding.drawerLayout.openDrawer(GravityCompat.START)
+            }
+        }
         return true
     }
 
