@@ -68,7 +68,11 @@
             android:name=".tools.M3u8DownloaderActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".tools.CloudDriveActivity" />
+        <activity
+            android:name=".tools.CloudDriveActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".tools.GridPlayerActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" />
