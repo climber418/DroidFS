@@ -1,0 +1,27 @@
+#!/bin/bash
+#
+# Builds the Go native libraries owned by this repository:
+#   - app/remotegocryptfs/build/arm64-v8a/libremotegocryptfs.so (remote gocryptfs)
+#
+# The embedded AList server (app/alistlib) is built by x-build-alist because it
+# downloads the OpenList sources first.
+#
+# Run inside the Microsandbox dev sandbox:
+#
+#   msb exec MyDroidFS-dev -- /bin/bash -lc \
+#     'export ANDROID_NDK_HOME=/opt/android-sdk/ndk/28.2.13676358; \
+#      cd /workspace/DroidFS && ./x-build-native'
+
+set -e
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    echo "Error: \$ANDROID_NDK_HOME is not defined." >&2
+    exit 1
+fi
+
+echo "[x-build-native] building libremotegocryptfs.so"
+bash "$ROOT/app/remotegocryptfs/build.sh"
+
+echo "[x-build-native] done"

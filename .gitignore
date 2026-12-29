@@ -16,3 +16,9 @@ local.properties
 *.o
 *.a
 *.so
+# Go sources downloaded and libraries built by x-build-alist / x-build-native
+/app/alistlib/sources/
+/app/alistlib/build/
+/app/remotegocryptfs/build/
+# Local agent workspace
+/.trae/

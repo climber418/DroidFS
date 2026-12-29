@@ -1,309 +1,143 @@
 package sushi.hardcore.droidfs.tools
 
-import android.graphics.BitmapFactory
+import android.content.Intent
 import android.os.Bundle
-import android.text.InputType
 import android.util.Log
 import android.view.View
-import android.widget.EditText
-import android.widget.ImageView
-import android.widget.LinearLayout
 import androidx.activity.addCallback
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sushi.hardcore.droidfs.R
 import sushi.hardcore.droidfs.Tool
+import sushi.hardcore.droidfs.VolumeData
+import sushi.hardcore.droidfs.VolumeManagerApp
 import sushi.hardcore.droidfs.databinding.ActivityCloudDriveBinding
-import sushi.hardcore.droidfs.tools.cloud189.Cloud189Adapter
-import sushi.hardcore.droidfs.tools.cloud189.Cloud189Client
-import sushi.hardcore.droidfs.tools.cloud189.Cloud189Exception
-import sushi.hardcore.droidfs.tools.cloud189.Cloud189Item
-import sushi.hardcore.droidfs.tools.cloud189.Cloud189SessionExpiredException
-import sushi.hardcore.droidfs.tools.cloud189.Cloud189Client.LoginAttempt
-import java.io.File
+import sushi.hardcore.droidfs.explorers.ExplorerActivity
+import sushi.hardcore.droidfs.filesystems.EncryptedVolume
+import sushi.hardcore.droidfs.filesystems.RemoteGocryptfsVolume
+import sushi.hardcore.droidfs.tools.cloud189.AlistServer
+import sushi.hardcore.droidfs.tools.cloud189.CloudDriveEntry
+import sushi.hardcore.droidfs.tools.cloud189.CloudDriveEntryAdapter
+import sushi.hardcore.droidfs.tools.cloud189.WebDavBrowser
+import java.util.Arrays
 
 /**
- * Browses a China Telecom 189 cloud drive folder and caches selected files under
- * the app private directory "189".
+ * Opens a gocryptfs volume stored on the 189 cloud drive.
+ *
+ * The 189 drive is served by the embedded AList engine (or by an external AList
+ * server); the encrypted folder picked here is opened as a remote gocryptfs
+ * volume, so the existing explorer and video player can browse and stream it.
  */
 class CloudDriveActivity : DrawerHostActivity() {
     companion object {
         private const val TAG = "CloudDriveActivity"
 
         private const val PREFS_NAME = "cloud_drive"
-        private const val KEY_FOLDER = "folder"
+        private const val KEY_SERVER = "server"
         private const val KEY_USERNAME = "username"
         private const val KEY_PASSWORD = "password"
 
-        private const val DEFAULT_FOLDER =
-            "https://cloud.189.cn/web/main/file/folder/223291290718099021"
-        private const val DEFAULT_USERNAME = "18923885226"
-        private const val DEFAULT_PASSWORD = "Zds185452.1"
+        private const val ROOT_PATH = ""
+        private const val PATH_SEPARATOR = "/"
+        private const val ROOT_LABEL = "/"
+        private const val REMOTE_VOLUME_PREFIX = "remote:"
+        private const val VOLUME_NAME_PREFIX = "189:"
 
-        private const val CACHE_DIR = "189"
-        private const val ROOT_FOLDER_ID = "-11"
-        private const val DEFAULT_FILE_NAME = "file"
-        private const val PERCENT_MAX = 100
-        private const val CAPTCHA_DIALOG_PADDING_DP = 16
-        private const val PARENT_ITEM_ID = ""
-
-        private val FOLDER_ID_REGEX = Regex("(?:/folder/|folderId=)(\\d+)")
-        private val DIGITS_REGEX = Regex("-?\\d+")
-        private val ILLEGAL_NAME_CHARS = Regex("[\\\\/:*?\"<>|]")
+        // A freshly created AList storage signs in to 189 in the background, so
+        // the first directory listing may race with the driver initialisation.
+        private const val LIST_RETRY_ATTEMPTS = 4
+        private const val LIST_RETRY_DELAY_MS = 700L
     }
 
     override val tool = Tool.CLOUD_DRIVE
 
     private lateinit var binding: ActivityCloudDriveBinding
-    private lateinit var adapter: Cloud189Adapter
-    private val client = Cloud189Client()
-    private val folderStack = mutableListOf<FolderNode>()
-    private var rootFolderId = ROOT_FOLDER_ID
-    private var currentFolderId = ROOT_FOLDER_ID
-    private var pendingAttempt: LoginAttempt? = null
-    private var pendingFolderId: String? = null
-    private var pendingResetStack = false
+    private lateinit var adapter: CloudDriveEntryAdapter
+    private val directoryStack = mutableListOf<String>()
+    private var browser: WebDavBrowser? = null
+    private var endpoint: AlistServer.Endpoint? = null
     private var busy = false
-
-    private data class FolderNode(val id: String, val name: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityCloudDriveBinding.inflate(layoutInflater, contentContainer, true)
-        adapter = Cloud189Adapter { onItemClick(it) }
+        adapter = CloudDriveEntryAdapter { onItemClick(it) }
         binding.listFiles.layoutManager = LinearLayoutManager(this)
         binding.listFiles.adapter = adapter
         loadSavedSettings()
-        binding.buttonSave.setOnClickListener { startLoad(resetStack = true) }
-        binding.buttonRefresh.setOnClickListener { startLoad(resetStack = false) }
+        binding.buttonConnect.setOnClickListener { connect() }
+        binding.buttonOpen.setOnClickListener { openVolume() }
         onBackPressedDispatcher.addCallback(this) {
-            if (!busy && folderStack.isNotEmpty()) {
+            if (!busy && directoryStack.isNotEmpty()) {
                 navigateUp()
-            } else if (folderStack.isEmpty()) {
+            } else if (directoryStack.isEmpty()) {
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
                 isEnabled = true
             }
         }
-        if (binding.editUsername.text?.isNotEmpty() == true &&
-            binding.editPassword.text?.isNotEmpty() == true
-        ) {
-            startLoad(resetStack = true)
-        }
+        setStatus(R.string.cloud_drive_select_hint)
+        updateLocation()
     }
 
     private fun loadSavedSettings() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        binding.editFolder.setText(prefs.getString(KEY_FOLDER, DEFAULT_FOLDER))
-        binding.editUsername.setText(prefs.getString(KEY_USERNAME, DEFAULT_USERNAME))
-        binding.editPassword.setText(prefs.getString(KEY_PASSWORD, DEFAULT_PASSWORD))
+        binding.editServer.setText(prefs.getString(KEY_SERVER, ""))
+        binding.editUsername.setText(prefs.getString(KEY_USERNAME, ""))
+        binding.editPassword.setText(prefs.getString(KEY_PASSWORD, ""))
     }
 
-    private fun saveSettings(folder: String, username: String, password: String) {
+    private fun saveSettings(server: String, username: String, password: String) {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-            .putString(KEY_FOLDER, folder)
+            .putString(KEY_SERVER, server)
             .putString(KEY_USERNAME, username)
             .putString(KEY_PASSWORD, password)
             .apply()
     }
 
-    private fun startLoad(resetStack: Boolean) {
-        val folderInput = binding.editFolder.text?.toString()?.trim().orEmpty()
-        val username = binding.editUsername.text?.toString()?.trim().orEmpty()
-        val password = binding.editPassword.text?.toString().orEmpty()
-        if (folderInput.isEmpty() || username.isEmpty() || password.isEmpty()) {
-            setStatus(R.string.cloud_drive_sign_in_required)
-            return
-        }
-        val configuredFolderId = parseFolderId(folderInput)
-        if (configuredFolderId == null) {
-            setStatus(R.string.cloud_drive_invalid_folder)
-            return
-        }
-        saveSettings(folderInput, username, password)
-        setBusy(true, indeterminate = true)
-        setStatus(R.string.cloud_drive_signing_in)
-        lifecycleScope.launch {
-            try {
-                val attempt = withContext(Dispatchers.IO) { client.beginLogin(username, password) }
-                if (attempt.captchaImage != null) {
-                    pendingAttempt = attempt
-                    pendingFolderId = configuredFolderId
-                    pendingResetStack = resetStack
-                    setBusy(false, indeterminate = true)
-                    showCaptchaDialog(attempt.captchaImage)
-                    return@launch
-                }
-                withContext(Dispatchers.IO) { client.finishLogin(attempt, "") }
-                enterFolder(configuredFolderId, resetStack)
-                loadCurrentFolder()
-            } catch (e: Exception) {
-                handleFailure(e)
-            }
-        }
-    }
-
-    private fun showCaptchaDialog(captchaImage: ByteArray) {
-        val bitmap = BitmapFactory.decodeByteArray(captchaImage, 0, captchaImage.size)
-        if (bitmap == null) {
-            handleFailure(Cloud189Exception("invalid captcha image"))
-            return
-        }
-        val padding = (CAPTCHA_DIALOG_PADDING_DP * resources.displayMetrics.density).toInt()
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding, padding, padding)
-        }
-        val imageView = ImageView(this).apply {
-            setImageBitmap(bitmap)
-            contentDescription = getString(R.string.cloud_drive_captcha_title)
-        }
-        val input = EditText(this).apply {
-            hint = getString(R.string.cloud_drive_captcha_hint)
-            inputType = InputType.TYPE_CLASS_TEXT
-            maxLines = 1
-        }
-        container.addView(imageView)
-        container.addView(input)
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.cloud_drive_captcha_title)
-            .setView(container)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                finishCaptchaLogin(input.text?.toString()?.trim().orEmpty())
-            }
-            .setNegativeButton(R.string.cancel) { _, _ ->
-                pendingAttempt = null
-                pendingFolderId = null
-                setStatus(R.string.cloud_drive_captcha_cancelled)
-            }
-            .setOnCancelListener {
-                pendingAttempt = null
-                pendingFolderId = null
-                setStatus(R.string.cloud_drive_captcha_cancelled)
-            }
-            .show()
-    }
-
-    private fun finishCaptchaLogin(captchaCode: String) {
-        val attempt = pendingAttempt
-        val folderId = pendingFolderId
-        pendingAttempt = null
-        pendingFolderId = null
-        if (attempt == null || folderId == null || captchaCode.isEmpty()) {
-            setStatus(R.string.cloud_drive_captcha_cancelled)
-            return
-        }
-        setBusy(true, indeterminate = true)
-        setStatus(R.string.cloud_drive_signing_in)
-        lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) { client.finishLogin(attempt, captchaCode) }
-                enterFolder(folderId, pendingResetStack)
-                loadCurrentFolder()
-            } catch (e: Exception) {
-                handleFailure(e)
-            }
-        }
-    }
-
-    private fun enterFolder(folderId: String, resetStack: Boolean) {
-        if (resetStack) {
-            rootFolderId = folderId
-            currentFolderId = folderId
-            folderStack.clear()
-        }
-    }
-
-    private suspend fun loadCurrentFolder() {
-        setBusy(true, indeterminate = true)
-        setStatus(R.string.cloud_drive_loading)
-        try {
-            val items = withContext(Dispatchers.IO) { client.listFolder(currentFolderId) }
-            val rows = mutableListOf<Cloud189Item>()
-            if (folderStack.isNotEmpty()) {
-                rows.add(
-                    Cloud189Item(
-                        id = PARENT_ITEM_ID,
-                        name = getString(R.string.cloud_drive_parent),
-                        isFolder = true,
-                        size = 0L,
-                        modified = "",
-                        isParent = true,
-                    )
-                )
-            }
-            rows.addAll(items)
-            adapter.submit(rows)
-            binding.textLocation.text = "/" + relativePath()
-            if (items.isEmpty()) {
-                setStatus(R.string.cloud_drive_empty)
-            } else {
-                setStatus(getString(R.string.cloud_drive_item_count, items.size))
-            }
-        } finally {
-            setBusy(false, indeterminate = true)
-        }
-    }
-
-    private fun onItemClick(item: Cloud189Item) {
+    private fun connect() {
         if (busy) {
             return
         }
-        when {
-            item.isParent -> navigateUp()
-            item.isFolder -> navigateInto(item)
-            else -> download(item)
-        }
-    }
-
-    private fun navigateUp() {
-        if (busy || folderStack.isEmpty()) {
+        val serverInput = binding.editServer.text?.toString()?.trim().orEmpty()
+        val username = binding.editUsername.text?.toString()?.trim().orEmpty()
+        val password = binding.editPassword.text?.toString().orEmpty()
+        if (username.isEmpty() || password.isEmpty()) {
+            setStatus(R.string.cloud_drive_sign_in_required)
             return
         }
-        folderStack.removeAt(folderStack.lastIndex)
-        currentFolderId = folderStack.lastOrNull()?.id ?: rootFolderId
-        lifecycleScope.launch {
-            try {
-                loadCurrentFolder()
-            } catch (e: Exception) {
-                handleFailure(e)
+        val externalEndpoint = if (serverInput.isNotEmpty()) {
+            val normalized = AlistServer.normalizeExternalDavUrl(serverInput)
+            if (normalized == null) {
+                setStatus(R.string.cloud_drive_server_url_invalid)
+                return
             }
+            AlistServer.Endpoint(normalized, username, password)
+        } else {
+            null
         }
-    }
-
-    private fun navigateInto(folder: Cloud189Item) {
-        folderStack.add(FolderNode(folder.id, folder.name))
-        currentFolderId = folder.id
+        saveSettings(serverInput, username, password)
+        setBusy(true, indeterminate = true)
+        setStatus(R.string.cloud_drive_connecting)
         lifecycleScope.launch {
             try {
-                loadCurrentFolder()
-            } catch (e: Exception) {
-                handleFailure(e)
-            }
-        }
-    }
-
-    private fun download(item: Cloud189Item) {
-        val target = File(cacheDirectory(), sanitize(item.name))
-        if (target.isFile && target.length() == item.size) {
-            setStatus(getString(R.string.cloud_drive_already_cached, target.absolutePath))
-            return
-        }
-        setBusy(true, indeterminate = false)
-        setStatus(getString(R.string.cloud_drive_downloading, item.name))
-        lifecycleScope.launch {
-            try {
-                val url = withContext(Dispatchers.IO) { client.getDownloadUrl(item.id) }
-                withContext(Dispatchers.IO) {
-                    client.download(url, target) { read, total ->
-                        runOnUiThread { showDownloadProgress(item.name, read, total) }
-                    }
+                val resolved = withContext(Dispatchers.IO) {
+                    externalEndpoint
+                        ?: AlistServer.ensureStarted(this@CloudDriveActivity, username, password)
                 }
-                setStatus(getString(R.string.cloud_drive_cached, target.absolutePath))
+                if (resolved == null) {
+                    Log.e(TAG, "cannot start or reach the AList server")
+                    setStatus(getString(R.string.cloud_drive_failed, getString(R.string.cloud_drive_connecting)))
+                    return@launch
+                }
+                endpoint = resolved
+                browser = WebDavBrowser(resolved)
+                directoryStack.clear()
+                loadCurrentDirectory()
             } catch (e: Exception) {
                 handleFailure(e)
             } finally {
@@ -312,26 +146,170 @@ class CloudDriveActivity : DrawerHostActivity() {
         }
     }
 
-    private fun showDownloadProgress(name: String, read: Long, total: Long) {
-        val percent = if (total > 0) (read * PERCENT_MAX / total).toInt() else 0
-        binding.progress.progress = percent
-        binding.textStatus.text = getString(R.string.cloud_drive_download_progress, name, percent)
+    private suspend fun loadCurrentDirectory() {
+        val currentBrowser = browser
+        if (currentBrowser == null) {
+            Log.e(TAG, "loadCurrentDirectory called without a browser")
+            setStatus(R.string.cloud_drive_not_connected)
+            return
+        }
+        setStatus(R.string.cloud_drive_loading)
+        val path = currentPath()
+        val directories = fetchDirectories(currentBrowser, path)
+        val rows = mutableListOf<CloudDriveEntry>()
+        if (directoryStack.isNotEmpty()) {
+            rows.add(CloudDriveEntry(getString(R.string.cloud_drive_parent), ROOT_PATH, isFolder = true, isParent = true))
+        }
+        for (directory in directories) {
+            rows.add(CloudDriveEntry(directory.name, directory.relativePath, isFolder = true))
+        }
+        adapter.submit(rows)
+        updateLocation()
+        if (directories.isEmpty()) {
+            setStatus(R.string.cloud_drive_empty)
+        } else {
+            setStatus(getString(R.string.cloud_drive_item_count, directories.size))
+        }
+    }
+
+    private suspend fun fetchDirectories(
+        currentBrowser: WebDavBrowser,
+        path: String,
+    ): List<WebDavBrowser.RemoteDirectory> {
+        var lastError: Exception? = null
+        for (attempt in 1..LIST_RETRY_ATTEMPTS) {
+            try {
+                return withContext(Dispatchers.IO) { currentBrowser.listDirectories(path) }
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "listing $path failed (attempt $attempt/$LIST_RETRY_ATTEMPTS)", e)
+                delay(LIST_RETRY_DELAY_MS)
+            }
+        }
+        throw lastError ?: IllegalStateException("listing $path failed")
+    }
+
+    private fun onItemClick(entry: CloudDriveEntry) {
+        if (busy) {
+            return
+        }
+        if (entry.isParent) {
+            navigateUp()
+        } else if (entry.isFolder) {
+            directoryStack.add(entry.relativePath)
+            lifecycleScope.launch {
+                try {
+                    loadCurrentDirectory()
+                } catch (e: Exception) {
+                    handleFailure(e)
+                }
+            }
+        }
+    }
+
+    private fun navigateUp() {
+        if (busy || directoryStack.isEmpty()) {
+            return
+        }
+        directoryStack.removeAt(directoryStack.lastIndex)
+        lifecycleScope.launch {
+            try {
+                loadCurrentDirectory()
+            } catch (e: Exception) {
+                handleFailure(e)
+            }
+        }
+    }
+
+    private fun openVolume() {
+        if (busy) {
+            return
+        }
+        val currentEndpoint = endpoint
+        if (currentEndpoint == null) {
+            setStatus(R.string.cloud_drive_not_connected)
+            return
+        }
+        val currentBrowser = browser
+        if (currentBrowser == null) {
+            Log.e(TAG, "openVolume called without a browser")
+            setStatus(R.string.cloud_drive_not_connected)
+            return
+        }
+        val volumePassword = binding.editVolumePassword.text?.toString().orEmpty()
+        if (volumePassword.isEmpty()) {
+            setStatus(R.string.cloud_drive_volume_password_required)
+            return
+        }
+        val cipherRoot = currentBrowser.cipherRootOf(currentPath())
+        val volumeName = VOLUME_NAME_PREFIX + currentPath().ifEmpty { ROOT_LABEL }
+        setBusy(true, indeterminate = true)
+        setStatus(R.string.cloud_drive_loading)
+        val engineLogPath = RemoteGocryptfsVolume.prepareLogFile(this)
+        lifecycleScope.launch {
+            val passwordBytes = volumePassword.toByteArray(Charsets.UTF_8)
+            try {
+                val initResult = withContext(Dispatchers.IO) {
+                    RemoteGocryptfsVolume.init(
+                        currentEndpoint.davBaseUrl,
+                        currentEndpoint.user,
+                        currentEndpoint.password,
+                        cipherRoot,
+                        passwordBytes,
+                        engineLogPath,
+                    )
+                }
+                val volume = initResult.volume
+                if (volume == null) {
+                    Log.e(TAG, "volume init failed with code ${initResult.errorCode}")
+                    val statusText = if (initResult.errorStringId != 0) {
+                        getString(initResult.errorStringId)
+                    } else {
+                        getString(R.string.cloud_drive_open_failed, initResult.errorCode)
+                    }
+                    setStatus(statusText)
+                    return@launch
+                }
+                val app = application as VolumeManagerApp
+                val volumeData = VolumeData(
+                    uuid = REMOTE_VOLUME_PREFIX + cipherRoot,
+                    name = volumeName,
+                    isHidden = true,
+                    type = EncryptedVolume.GOCRYPTFS_VOLUME_TYPE,
+                    isRemote = true,
+                )
+                val volumeId = app.volumeManager.insert(volume, volumeData)
+                startActivity(
+                    Intent(this@CloudDriveActivity, ExplorerActivity::class.java)
+                        .putExtra("volumeId", volumeId)
+                        .putExtra("volumeName", volumeName)
+                )
+                setStatus(R.string.cloud_drive_select_hint)
+            } catch (e: Exception) {
+                handleFailure(e)
+            } finally {
+                Arrays.fill(passwordBytes, 0)
+                setBusy(false, indeterminate = true)
+            }
+        }
+    }
+
+    private fun currentPath(): String = directoryStack.joinToString(PATH_SEPARATOR)
+
+    private fun updateLocation() {
+        binding.textLocation.text = PATH_SEPARATOR + currentPath()
     }
 
     private fun handleFailure(e: Exception) {
         Log.e(TAG, "cloud drive operation failed", e)
-        if (e is Cloud189SessionExpiredException) {
-            setStatus(R.string.cloud_drive_session_expired)
-        } else {
-            setStatus(getString(R.string.cloud_drive_failed, e.message ?: e.javaClass.simpleName))
-        }
+        setStatus(getString(R.string.cloud_drive_failed, e.message ?: e.javaClass.simpleName))
         setBusy(false, indeterminate = true)
     }
 
     private fun setBusy(value: Boolean, indeterminate: Boolean) {
         busy = value
-        binding.buttonSave.isEnabled = !value
-        binding.buttonRefresh.isEnabled = !value
+        binding.buttonConnect.isEnabled = !value
+        binding.buttonOpen.isEnabled = !value
         binding.progress.visibility = if (value) View.VISIBLE else View.GONE
         binding.progress.isIndeterminate = indeterminate
         if (value) {
@@ -345,27 +323,5 @@ class CloudDriveActivity : DrawerHostActivity() {
 
     private fun setStatus(text: String) {
         binding.textStatus.text = text
-    }
-
-    private fun cacheDirectory(): File {
-        var directory = File(filesDir, CACHE_DIR)
-        for (node in folderStack) {
-            directory = File(directory, sanitize(node.name))
-        }
-        return directory
-    }
-
-    private fun relativePath(): String =
-        folderStack.joinToString("/") { sanitize(it.name) }
-
-    private fun parseFolderId(value: String): String? {
-        val trimmed = value.trim()
-        FOLDER_ID_REGEX.find(trimmed)?.let { return it.groupValues[1] }
-        return if (DIGITS_REGEX.matches(trimmed)) trimmed else null
-    }
-
-    private fun sanitize(name: String): String {
-        val cleaned = name.replace(ILLEGAL_NAME_CHARS, "_").trim()
-        return cleaned.ifEmpty { DEFAULT_FILE_NAME }
     }
 }

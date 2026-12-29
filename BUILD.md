@@ -97,6 +97,14 @@ This step is only required if you want gocryptfs support.
 $ cd app/libgocryptfs
 $ ./build.sh [<ABI>]
 ```
+## Remote gocryptfs and embedded AList
+DroidFS can open gocryptfs volumes stored on a WebDAV server (used by the CloudDrive screen to stream 189 cloud videos). This needs two additional Go libraries, built from this repository:
+
+```
+$ ./x-build-native     # app/remotegocryptfs -> libremotegocryptfs.so
+$ ./x-build-alist      # app/alistlib -> libalistlib.so (downloads the pinned OpenList sources once)
+```
+Both scripts must run in the same environment as the other builds (`ANDROID_NDK_HOME`, Go in `PATH`). The generated `.so` files and `app/alistlib/sources` are git-ignored, but CMake imports them, so they have to exist before Gradle runs.
 ## Compile APKs
 Gradle build libgocryptfs and libcryfs by default.
 

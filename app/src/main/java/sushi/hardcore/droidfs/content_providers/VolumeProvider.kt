@@ -80,6 +80,11 @@ class VolumeProvider: DocumentsProvider() {
         if (!usfExpose) return cursor
         volumes.clear()
         for (volume in volumeManager.listVolumes()) {
+            if (volume.second.isRemote) {
+                // Remote volumes have no local path: they must not be exposed
+                // through the document provider.
+                continue
+            }
             var flags = DocumentsContract.Root.FLAG_LOCAL_ONLY or DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD
             if (usfSafWrite && volume.second.canWrite(context!!.filesDir.path)) {
                 flags = flags or DocumentsContract.Root.FLAG_SUPPORTS_CREATE

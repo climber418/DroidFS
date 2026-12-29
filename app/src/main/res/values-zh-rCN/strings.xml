@@ -300,27 +300,24 @@
     <string name="downloader_no_segments">播放列表中没有分片</string>
 
     <!-- CloudDrive -->
-    <string name="cloud_drive_note">账号信息仅保存在本应用私有存储中，文件缓存到应用内部目录 189。</string>
-    <string name="cloud_drive_folder_hint">文件夹链接或文件夹 ID</string>
+    <string name="cloud_drive_note">189 网盘由内嵌的 AList 引擎提供：加密目录边读边解密，视频无需先整包下载即可播放。</string>
+    <string name="cloud_drive_server_hint">外部 AList 地址（仅支持 https，留空=使用内嵌引擎）</string>
+    <string name="cloud_drive_server_url_invalid">外部 AList 地址无效：请使用 https 地址（本机服务可用 http://127.0.0.1）；会自动补全 /dav</string>
     <string name="cloud_drive_username_hint">189 账号</string>
     <string name="cloud_drive_password_hint">189 密码</string>
-    <string name="cloud_drive_save_and_load">保存并加载</string>
-    <string name="cloud_drive_refresh">刷新</string>
-    <string name="cloud_drive_signing_in">正在登录…</string>
-    <string name="cloud_drive_loading">正在加载文件夹…</string>
-    <string name="cloud_drive_item_count">共 %1$d 项</string>
-    <string name="cloud_drive_empty">此文件夹为空</string>
-    <string name="cloud_drive_sign_in_required">请输入文件夹、账号和密码</string>
-    <string name="cloud_drive_invalid_folder">文件夹链接或 ID 无效</string>
-    <string name="cloud_drive_captcha_title">安全验证</string>
-    <string name="cloud_drive_captcha_hint">请输入图片中的字符</string>
-    <string name="cloud_drive_captcha_cancelled">已取消验证</string>
-    <string name="cloud_drive_downloading">正在缓存 %1$s…</string>
-    <string name="cloud_drive_download_progress">%1$s：%2$d%%</string>
-    <string name="cloud_drive_cached">已缓存到 %1$s</string>
-    <string name="cloud_drive_already_cached">已缓存：%1$s</string>
+    <string name="cloud_drive_volume_password_hint">gocryptfs 密码</string>
+    <string name="cloud_drive_connect">连接</string>
+    <string name="cloud_drive_open_volume">打开当前目录</string>
+    <string name="cloud_drive_connecting">正在启动 AList…</string>
+    <string name="cloud_drive_loading">正在加载目录…</string>
+    <string name="cloud_drive_item_count">共 %1$d 个目录</string>
+    <string name="cloud_drive_empty">此目录下没有子目录</string>
+    <string name="cloud_drive_sign_in_required">请输入 189 账号和密码</string>
+    <string name="cloud_drive_select_hint">选择加密目录，然后打开它</string>
+    <string name="cloud_drive_not_connected">请先连接网盘</string>
+    <string name="cloud_drive_volume_password_required">请输入 gocryptfs 密码</string>
+    <string name="cloud_drive_open_failed">无法把该目录作为 gocryptfs 卷打开（错误码 %1$d）</string>
     <string name="cloud_drive_failed">操作失败：%1$s</string>
-    <string name="cloud_drive_session_expired">登录已过期，请点击刷新重新登录</string>
     <string name="cloud_drive_parent">返回上级</string>
     <string name="cloud_drive_folder">文件夹</string>
 

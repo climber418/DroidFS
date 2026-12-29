@@ -5,6 +5,8 @@
 *.sh            text eol=lf
 gradlew         text eol=lf
 x-build         text eol=lf
+x-build-alist   text eol=lf
+x-build-native  text eol=lf
 x-install-debug text eol=lf
 
 # Windows 批处理必须 CRLF

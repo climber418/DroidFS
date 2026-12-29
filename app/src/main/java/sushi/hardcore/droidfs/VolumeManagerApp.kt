@@ -5,16 +5,19 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import sushi.hardcore.droidfs.content_providers.TemporaryFileProvider
 import sushi.hardcore.droidfs.util.AndroidUtils
+import java.io.File
 
 class VolumeManagerApp : Application(), DefaultLifecycleObserver {
     companion object {
         const val ACTION_CLOSE_ALL_VOLUMES = "close_all"
+        private const val ALIST_PROCESS_SUFFIX = ":alist"
     }
 
     private val closingServiceIntent by lazy {
@@ -71,6 +74,11 @@ class VolumeManagerApp : Application(), DefaultLifecycleObserver {
 
     override fun onCreate() {
         super<Application>.onCreate()
+        if (isAlistProcess()) {
+            // The AList process only hosts AlistService. It must not observe
+            // app foreground/background transitions or wipe shared temp files.
+            return
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
         AndroidUtils.LiveBooleanPreference.init(this, usfBackgroundDelegate, usfKeepOpenDelegate, lockOnScreenLockDelegate)
         ContextCompat.registerReceiver(
@@ -79,6 +87,20 @@ class VolumeManagerApp : Application(), DefaultLifecycleObserver {
             IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+    }
+
+    private fun isAlistProcess(): Boolean {
+        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getProcessName()
+        } else {
+            try {
+                File("/proc/self/cmdline").readText(Charsets.UTF_8)
+                    .substringBefore('\u0000')
+            } catch (e: Exception) {
+                null
+            }
+        }
+        return processName?.endsWith(ALIST_PROCESS_SUFFIX) == true
     }
 
     fun updateServicesStates() {

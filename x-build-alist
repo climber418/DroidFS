@@ -1,0 +1,164 @@
+#!/bin/bash
+#
+# Builds app/alistlib/build/arm64-v8a/libalistlib.so: the embedded AList
+# (OpenList) server used to expose a 189 cloud drive as WebDAV.
+#
+# Must be executed inside the Microsandbox dev sandbox:
+#
+#   msb exec MyDroidFS-dev -- /bin/bash -lc \
+#     'export ANDROID_NDK_HOME=/opt/android-sdk/ndk/28.2.13676358; \
+#      cd /workspace/DroidFS && ./x-build-alist'
+#
+# Environment:
+#   OPENLIST_TAG  pin the OpenList tag (default: latest release)
+#
+# The downloaded OpenList sources and the built library are not tracked by git.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+LIB_DIR="$ROOT/app/alistlib"
+WRAPPER_DIR="$LIB_DIR/wrapper"
+SOURCES_DIR="$LIB_DIR/sources"
+TAG_FILE="$SOURCES_DIR/.openlist_tag"
+ABI="arm64-v8a"
+ANDROID_API=21
+OUT_DIR="$LIB_DIR/build/$ABI"
+BIND_PACKAGE="./alistlib"
+MIN_DIST_FILE="$SOURCES_DIR/public/dist/index.html"
+
+log() { echo "[x-build-alist] $*"; }
+die() { echo "[x-build-alist] ERROR: $*" >&2; exit 1; }
+
+require_tool() {
+    command -v "$1" >/dev/null 2>&1 || die "'$1' not found in PATH"
+}
+
+resolve_openlist_tag() {
+    if [ -n "${OPENLIST_TAG:-}" ]; then
+        echo "$OPENLIST_TAG"
+        return 0
+    fi
+    local body tag
+    body=$(curl -sS -f --max-time 30 -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/repos/OpenListTeam/OpenList/releases/latest" 2>/dev/null || true)
+    tag=$(printf '%s' "$body" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)
+    case "$tag" in
+        v[0-9]*) echo "$tag"; return 0 ;;
+    esac
+    tag=$(git ls-remote --tags --refs --sort=-v:refname \
+        https://github.com/OpenListTeam/OpenList.git 'v*' 2>/dev/null | head -1 | sed 's#.*refs/tags/##')
+    case "$tag" in
+        v[0-9]*) echo "$tag"; return 0 ;;
+    esac
+    die "cannot resolve the latest OpenList tag, set OPENLIST_TAG explicitly"
+}
+
+download_tarball() {
+    local url="$1" out="$2" attempt=1
+    while [ "$attempt" -le 5 ]; do
+        log "downloading $url (attempt $attempt/5)"
+        if curl -fL -sS --retry 2 --retry-delay 3 --connect-timeout 20 --max-time 600 -o "$out" "$url" \
+            && tar tzf "$out" >/dev/null 2>&1; then
+            return 0
+        fi
+        rm -f "$out"
+        sleep 5
+        attempt=$((attempt + 1))
+    done
+    return 1
+}
+
+fetch_sources() {
+    local tag
+    tag="$(resolve_openlist_tag)"
+    if [ -f "$TAG_FILE" ] && [ "$(cat "$TAG_FILE")" = "$tag" ] && [ -f "$SOURCES_DIR/go.mod" ]; then
+        log "OpenList $tag already present, skipping download"
+    else
+        log "fetching OpenList $tag"
+        local tmp_dir tmp_tgz
+        tmp_dir="$(mktemp -d)"
+        tmp_tgz="$tmp_dir/openlist.tar.gz"
+        download_tarball "https://github.com/OpenListTeam/OpenList/archive/refs/tags/${tag}.tar.gz" "$tmp_tgz" \
+            || die "failed to download OpenList $tag"
+        rm -rf "$SOURCES_DIR"
+        mkdir -p "$SOURCES_DIR"
+        tar xf "$tmp_tgz" --strip-components 1 -C "$SOURCES_DIR"
+        printf '%s' "$tag" > "$TAG_FILE"
+        rm -rf "$tmp_dir"
+    fi
+
+    # The web frontend is not used by DroidFS: keep the embedded dist minimal.
+    mkdir -p "$SOURCES_DIR/public/dist"
+    if [ ! -f "$MIN_DIST_FILE" ]; then
+        cat > "$MIN_DIST_FILE" <<'HTML'
+<!doctype html>
+<html><head><meta charset="utf-8"><title>AList</title></head>
+<body>Embedded AList server. The web interface is not bundled in this build.</body></html>
+HTML
+    fi
+
+    rm -rf "$SOURCES_DIR/alistlib"
+    cp -r "$WRAPPER_DIR" "$SOURCES_DIR/alistlib"
+}
+
+# DroidFS only needs the China Telecom 189 drivers (plus Local for testing).
+# Trimming drivers/all.go keeps the compile within the sandbox memory budget and
+# removes tens of megabytes of unrelated cloud SDKs.
+trim_drivers() {
+    log "trimming OpenList drivers to 189/local"
+    cat > "$SOURCES_DIR/drivers/all.go" <<'GO'
+package drivers
+
+// Trimmed for DroidFS: only the drivers used by the embedded server are
+// registered, which keeps the native library small.
+
+import (
+	_ "github.com/OpenListTeam/OpenList/v4/drivers/189"
+	_ "github.com/OpenListTeam/OpenList/v4/drivers/189_tv"
+	_ "github.com/OpenListTeam/OpenList/v4/drivers/189pc"
+	_ "github.com/OpenListTeam/OpenList/v4/drivers/local"
+)
+
+func All() {}
+GO
+}
+
+build_library() {
+    local ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+    local cfn="aarch64-linux-android${ANDROID_API}-clang"
+    [ -x "$ndk_bin/$cfn" ] || die "compiler $ndk_bin/$cfn not found"
+
+    mkdir -p "$OUT_DIR"
+    log "building $OUT_DIR/libalistlib.so"
+    (
+        cd "$SOURCES_DIR"
+        export CC="$ndk_bin/$cfn"
+        export CXX="$ndk_bin/$cfn++"
+        export CGO_ENABLED=1
+        export GOOS=android
+        export GOARCH=arm64
+        # An explicit SONAME is required: without it the linker records the
+        # absolute build-host path of this .so as DT_NEEDED inside
+        # libalistlib_jni.so, which makes dlopen fail on the device.
+        export CGO_LDFLAGS="-Wl,-soname=libalistlib.so"
+        # Keep gc within the sandbox memory budget (about 4 GiB, no swap).
+        export GOMAXPROCS="${GOMAXPROCS:-2}"
+        go build -p 2 -buildmode=c-shared -ldflags "-s -w" \
+            -o "$OUT_DIR/libalistlib.so" "$BIND_PACKAGE"
+    )
+    [ -f "$OUT_DIR/libalistlib.so" ] || die "go build did not produce libalistlib.so"
+    log "built $OUT_DIR/libalistlib.so ($(du -h "$OUT_DIR/libalistlib.so" | cut -f1))"
+}
+
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    die "\$ANDROID_NDK_HOME is not set (see the header of this script)"
+fi
+require_tool go
+require_tool curl
+require_tool tar
+require_tool git
+
+fetch_sources
+trim_drivers
+build_library

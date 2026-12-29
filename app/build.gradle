@@ -67,6 +67,7 @@ android {
         viewBinding true
         buildConfig true
         resValues true
+        aidl true
     }
 
     buildTypes {
@@ -146,6 +147,10 @@ dependencies {
     implementation "androidx.media3:media3-ui:$media3_version"
     implementation "androidx.media3:media3-datasource:$media3_version"
     implementation "androidx.media3:media3-transformer:$media3_version"
+
+    // WebDavBrowser issues PROPFIND, which HttpURLConnection's fixed method
+    // whitelist rejects; OkHttp allows arbitrary WebDAV methods.
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
     def camerax_version = "1.4.2"
     implementation "androidx.camera:camera-camera2:$camerax_version"

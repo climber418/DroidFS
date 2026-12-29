@@ -27,6 +27,9 @@ msb exec MyDroidFS-dev -- /bin/bash -lc \
 - Debug APK: `app/build/outputs/apk/debug/DroidFS-v<version>-debug-arm64-v8a.apk`.
 - Release flavors use `-PdisableCryFS=true` / `-PdisableGocryptfs=true` (see [BUILD.md](BUILD.md)); the ABI is always `arm64-v8a`.
 - Native submodules must be initialized (`git submodule update --init`) before a full build.
+- Two Go libraries are built from this repository **before** Gradle (CMake imports their `.so`):
+  - `./x-build-native` → `app/remotegocryptfs/build/arm64-v8a/libremotegocryptfs.so` (remote gocryptfs engine).
+  - `./x-build-alist` → `app/alistlib/build/arm64-v8a/libalistlib.so` (embedded AList server). It downloads the pinned OpenList sources once into `app/alistlib/sources` and trims `drivers/all.go` to the 189/local drivers. Both `sources/` and `build/` are git-ignored.
 - Convenience scripts: `x-build` runs `assembleDebug`. `x-install-debug` still hard-codes the stale package `com.langrasp.masternumber`; the real launch component is `sushi.hardcore.droidfs.debug/sushi.hardcore.droidfs.MainActivity`.
 
 ## Source layout
@@ -34,6 +37,9 @@ msb exec MyDroidFS-dev -- /bin/bash -lc \
 - [app/src/main/java/sushi/hardcore/droidfs](app/src/main/java/sushi/hardcore/droidfs) — volume lifecycle (`VolumeManager`, `VolumeDatabase`, `VolumeOpener`, `FingerprintProtector`), `MainActivity`, and [AppDrawer.kt](app/src/main/java/sushi/hardcore/droidfs/AppDrawer.kt) which defines every side-drawer entry via the `Tool` enum.
 - `explorers/` file browser, `filesystems/` gocryptfs/CryFS wrappers, `file_viewers/` media/text/PDF viewers, `file_operations/` copy/move/delete service, `content_providers/`, `adapters/`, `widgets/`, `util/`.
 - `tools/` self-contained tool screens hosted by the drawer (SlimBrowser, m3u8 Downloader, CloudDrive, GridPlayer, TinyCut). They extend [DrawerHostActivity](app/src/main/java/sushi/hardcore/droidfs/tools/DrawerHostActivity.kt).
+- `tools/CloudDriveActivity` opens a gocryptfs volume stored on the 189 cloud drive. It starts the embedded AList server (or uses an external one provided by the user), browses the encrypted folders over WebDAV, then registers the decrypted folder as a remote volume: `VolumeData.isRemote = true`, never persisted in `VolumeDatabase`, never exposed by `VolumeProvider`.
+- [app/alistlib](app/alistlib) — Go `package main` (`//export` C API) wrapping the OpenList server: data directory, admin password, storage creation, start/stop, in-memory log ring buffer. JNI bridge: `app/src/main/native/alistlib_jni.c`; Kotlin: `tools/cloud189/AlistBridge.kt` / `AlistServer.kt` / `AlistStorage.kt`.
+- [app/remotegocryptfs](app/remotegocryptfs) — read/write gocryptfs engine operating on WebDAV instead of a local directory. Its module path is `libgocryptfs/v2/remotegocryptfs` with `replace libgocryptfs/v2 => ../libgocryptfs`, which lets it reuse `app/libgocryptfs/internal/{configfile,contentenc,cryptocore,nametransform}` without forking the submodule. JNI bridge: `app/src/main/native/remotegocryptfs_jni.c`; Kotlin: `filesystems/RemoteGocryptfsVolume.kt`.
 - Resources: `app/src/main/res/{layout,drawable,values}`; localized strings live in both `values/strings.xml` and `values-zh-rCN/strings.xml`.
 
 ## Adding a tool screen
@@ -51,7 +57,8 @@ msb exec MyDroidFS-dev -- /bin/bash -lc \
 - Do not add `@NoArgsConstructor` merely to satisfy JSON deserialization.
 - Do not route data through intermediate RAW files; keep it in memory unless a viewer genuinely requires a file.
 - GridPlayer has a single drawer entry; the 1/2/4-cell switch is handled inside `GridPlayerActivity`, not in the drawer.
-- Keep secrets and passwords out of logs; wipe sensitive material with `util/Wiper.kt`.
+- Keep secrets and passwords out of logs; wipe sensitive material with `util/Wiper.kt`. The 189 cloud drive is reached only through AList/WebDAV — do not reintroduce direct 189 API clients or hard-coded credentials.
+- The remote gocryptfs engine does its own WebDAV I/O in Go: `EncryptedVolume` implementations must stay free of networking code.
 - Follow the existing naming style: snake_case resource ids, `activity_*.xml` / `drawer_*.xml` layouts, English code comments.
 
 ## Verification

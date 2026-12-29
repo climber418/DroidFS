@@ -16,7 +16,13 @@ class VolumeData(
     val isHidden: Boolean = false,
     val type: Byte,
     var encryptedHash: ByteArray? = null,
-    var iv: ByteArray? = null
+    var iv: ByteArray? = null,
+    /**
+     * Remote volumes (gocryptfs on top of a WebDAV server) only live in memory:
+     * they are never stored in the volume database and cannot be exposed through
+     * the document provider.
+     */
+    val isRemote: Boolean = false,
 ) : Parcelable {
 
     constructor(parcel: Parcel) : this(
@@ -25,7 +31,8 @@ class VolumeData(
         parcel.readByte() != 0.toByte(),
         parcel.readByte(),
         parcel.createByteArray(),
-        parcel.createByteArray()
+        parcel.createByteArray(),
+        parcel.readByte() != 0.toByte(),
     )
 
     val shortName: String by lazy {
@@ -35,6 +42,9 @@ class VolumeData(
     fun getFullPath(filesDir: String) = getFullPath(name, isHidden, filesDir)
 
     fun canRead(filesDir: String): Boolean {
+        if (isRemote) {
+            return true
+        }
         val volumePath = getFullPath(filesDir)
         if (!File(volumePath).canRead()) {
             return false
@@ -57,6 +67,10 @@ class VolumeData(
     }
 
     fun canWrite(filesDir: String): Boolean {
+        if (isRemote) {
+            // Remote volumes are writable, but their paths are not local files.
+            return true
+        }
         return File(getFullPath(filesDir)).canWrite()
     }
 
@@ -72,6 +86,7 @@ class VolumeData(
             writeByte(type)
             writeByteArray(encryptedHash)
             writeByteArray(iv)
+            writeByte(if (isRemote) 1 else 0)
         }
     }
 

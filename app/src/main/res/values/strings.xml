@@ -341,27 +341,24 @@
     <string name="downloader_no_segments">No segment found in playlist</string>
 
     <!-- CloudDrive -->
-    <string name="cloud_drive_note">Account details are stored only in this app\'s private storage. Files are cached under the internal 189 folder.</string>
-    <string name="cloud_drive_folder_hint">Folder URL or folder ID</string>
+    <string name="cloud_drive_note">189 cloud is served by the embedded AList engine: encrypted folders are decrypted on the fly, so videos stream without being downloaded first.</string>
+    <string name="cloud_drive_server_hint">External AList URL (https only, empty = embedded)</string>
+    <string name="cloud_drive_server_url_invalid">Invalid external AList URL: use an https address (or http://127.0.0.1 for a local server); /dav is appended automatically</string>
     <string name="cloud_drive_username_hint">189 username</string>
     <string name="cloud_drive_password_hint">189 password</string>
-    <string name="cloud_drive_save_and_load">Save and load</string>
-    <string name="cloud_drive_refresh">Refresh</string>
-    <string name="cloud_drive_signing_in">Signing in…</string>
-    <string name="cloud_drive_loading">Loading folder…</string>
-    <string name="cloud_drive_item_count">%1$d items</string>
-    <string name="cloud_drive_empty">This folder is empty</string>
-    <string name="cloud_drive_sign_in_required">Enter the folder, username and password</string>
-    <string name="cloud_drive_invalid_folder">Invalid folder URL or folder ID</string>
-    <string name="cloud_drive_captcha_title">Verification code</string>
-    <string name="cloud_drive_captcha_hint">Enter the characters in the image</string>
-    <string name="cloud_drive_captcha_cancelled">Verification cancelled</string>
-    <string name="cloud_drive_downloading">Caching %1$s…</string>
-    <string name="cloud_drive_download_progress">%1$s: %2$d%%</string>
-    <string name="cloud_drive_cached">Cached to %1$s</string>
-    <string name="cloud_drive_already_cached">Already cached: %1$s</string>
+    <string name="cloud_drive_volume_password_hint">gocryptfs password</string>
+    <string name="cloud_drive_connect">Connect</string>
+    <string name="cloud_drive_open_volume">Open this folder</string>
+    <string name="cloud_drive_connecting">Starting AList…</string>
+    <string name="cloud_drive_loading">Loading folders…</string>
+    <string name="cloud_drive_item_count">%1$d folders</string>
+    <string name="cloud_drive_empty">This folder has no sub-folders</string>
+    <string name="cloud_drive_sign_in_required">Enter the 189 username and password</string>
+    <string name="cloud_drive_select_hint">Select the encrypted folder, then open it</string>
+    <string name="cloud_drive_not_connected">Connect to the cloud drive first</string>
+    <string name="cloud_drive_volume_password_required">Enter the gocryptfs password</string>
+    <string name="cloud_drive_open_failed">Cannot open this folder as a gocryptfs volume (code %1$d)</string>
     <string name="cloud_drive_failed">Operation failed: %1$s</string>
-    <string name="cloud_drive_session_expired">Session expired. Tap Refresh to sign in again.</string>
     <string name="cloud_drive_parent">Parent folder</string>
     <string name="cloud_drive_folder">Folder</string>
 
