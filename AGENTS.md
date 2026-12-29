@@ -38,7 +38,7 @@ msb exec MyDroidFS-dev -- /bin/bash -lc \
 - `explorers/` file browser, `filesystems/` gocryptfs/CryFS wrappers, `file_viewers/` media/text/PDF viewers, `file_operations/` copy/move/delete service, `content_providers/`, `adapters/`, `widgets/`, `util/`.
 - `tools/` self-contained tool screens hosted by the drawer (SlimBrowser, m3u8 Downloader, CloudDrive, GridPlayer, TinyCut). They extend [DrawerHostActivity](app/src/main/java/sushi/hardcore/droidfs/tools/DrawerHostActivity.kt).
 - `tools/CloudDriveActivity` opens a gocryptfs volume stored on the 189 cloud drive. It starts the embedded AList server (or uses an external one provided by the user), browses the encrypted folders over WebDAV, then registers the decrypted folder as a remote volume: `VolumeData.isRemote = true`, never persisted in `VolumeDatabase`, never exposed by `VolumeProvider`.
-- [app/alistlib](app/alistlib) — Go `package main` (`//export` C API) wrapping the OpenList server: data directory, admin password, storage creation, start/stop, in-memory log ring buffer. JNI bridge: `app/src/main/native/alistlib_jni.c`; Kotlin: `tools/cloud189/AlistBridge.kt` / `AlistServer.kt` / `AlistStorage.kt`.
+- [app/alistlib](app/alistlib) — Go `package main` (`//export` C API) wrapping the OpenList server: data directory, admin password, storage creation, start/stop, in-memory log ring buffer. JNI bridge: `app/src/main/native/alistlib_jni.c`; Kotlin: `tools/cloud189/AlistBridge.kt` / `AlistServer.kt` / `AlistStorage.kt`. Fixes to the downloaded OpenList sources (e.g. zero length uploads on the 189 driver) are kept as diffs in [app/alistlib/patches](app/alistlib/patches) and applied by `x-build-alist`; never edit `app/alistlib/sources` in place, it is re-downloaded when `OPENLIST_TAG` changes.
 - [app/remotegocryptfs](app/remotegocryptfs) — read/write gocryptfs engine operating on WebDAV instead of a local directory. Its module path is `libgocryptfs/v2/remotegocryptfs` with `replace libgocryptfs/v2 => ../libgocryptfs`, which lets it reuse `app/libgocryptfs/internal/{configfile,contentenc,cryptocore,nametransform}` without forking the submodule. JNI bridge: `app/src/main/native/remotegocryptfs_jni.c`; Kotlin: `filesystems/RemoteGocryptfsVolume.kt`.
 - Resources: `app/src/main/res/{layout,drawable,values}`; localized strings live in both `values/strings.xml` and `values-zh-rCN/strings.xml`.
 
@@ -59,6 +59,7 @@ msb exec MyDroidFS-dev -- /bin/bash -lc \
 - GridPlayer has a single drawer entry; the 1/2/4-cell switch is handled inside `GridPlayerActivity`, not in the drawer.
 - Keep secrets and passwords out of logs; wipe sensitive material with `util/Wiper.kt`. The 189 cloud drive is reached only through AList/WebDAV — do not reintroduce direct 189 API clients or hard-coded credentials.
 - The remote gocryptfs engine does its own WebDAV I/O in Go: `EncryptedVolume` implementations must stay free of networking code.
+- The engine keeps a ciphertext block cache on disk (`cache.go`) below `/storage/emulated/0/store189` (20 GiB LRU, falls back to `cacheDir/remotegocryptfs`). Only ciphertext, directory IVs and long name sidecars may be cached — never plaintext or plaintext file names.
 - Follow the existing naming style: snake_case resource ids, `activity_*.xml` / `drawer_*.xml` layouts, English code comments.
 
 ## Verification

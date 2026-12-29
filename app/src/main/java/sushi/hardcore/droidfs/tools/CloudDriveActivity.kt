@@ -1,9 +1,14 @@
 package sushi.hardcore.droidfs.tools
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.util.Log
 import android.view.View
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -20,6 +25,7 @@ import sushi.hardcore.droidfs.explorers.ExplorerActivity
 import sushi.hardcore.droidfs.filesystems.EncryptedVolume
 import sushi.hardcore.droidfs.filesystems.RemoteGocryptfsVolume
 import sushi.hardcore.droidfs.tools.cloud189.AlistServer
+import sushi.hardcore.droidfs.tools.cloud189.CacheStorage
 import sushi.hardcore.droidfs.tools.cloud189.CloudDriveEntry
 import sushi.hardcore.droidfs.tools.cloud189.CloudDriveEntryAdapter
 import sushi.hardcore.droidfs.tools.cloud189.WebDavBrowser
@@ -61,6 +67,7 @@ class CloudDriveActivity : DrawerHostActivity() {
     private var browser: WebDavBrowser? = null
     private var endpoint: AlistServer.Endpoint? = null
     private var busy = false
+    private var cachePermissionRequested = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -249,6 +256,11 @@ class CloudDriveActivity : DrawerHostActivity() {
         lifecycleScope.launch {
             val passwordBytes = volumePassword.toByteArray(Charsets.UTF_8)
             try {
+                val cache = withContext(Dispatchers.IO) { CacheStorage.resolve(this@CloudDriveActivity) }
+                if (!cache.external) {
+                    requestAllFilesAccessOnce()
+                    Toast.makeText(this@CloudDriveActivity, R.string.cloud_drive_cache_fallback, Toast.LENGTH_LONG).show()
+                }
                 val initResult = withContext(Dispatchers.IO) {
                     RemoteGocryptfsVolume.init(
                         currentEndpoint.davBaseUrl,
@@ -257,6 +269,9 @@ class CloudDriveActivity : DrawerHostActivity() {
                         cipherRoot,
                         passwordBytes,
                         engineLogPath,
+                        cache.dir.absolutePath,
+                        cacheDir.absolutePath,
+                        cache.limitBytes,
                     )
                 }
                 val volume = initResult.volume
@@ -295,6 +310,31 @@ class CloudDriveActivity : DrawerHostActivity() {
     }
 
     private fun currentPath(): String = directoryStack.joinToString(PATH_SEPARATOR)
+
+    /**
+     * The 20 GiB cache lives on shared storage, which needs the "all files
+     * access" permission on Android 11 and newer. Ask for it once per screen;
+     * until it is granted the engine uses the app-private cache directory.
+     */
+    private fun requestAllFilesAccessOnce() {
+        if (cachePermissionRequested || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return
+        }
+        if (Environment.isExternalStorageManager()) {
+            return
+        }
+        cachePermissionRequested = true
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName"),
+                )
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot open the all files access settings", e)
+        }
+    }
 
     private fun updateLocation() {
         binding.textLocation.text = PATH_SEPARATOR + currentPath()

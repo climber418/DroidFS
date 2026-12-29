@@ -162,7 +162,13 @@ const defaultAdminUser = "admin"
 
 // adminPermission mirrors model initAdmin/InitSetup permission bits:
 // see hidden items, full WebDAV, archives and sharing.
-const defaultAdminPermission = 0x71FF
+//
+// webdavManagePermission is bit 9 (model.CanWebdavManage). AList rejects WebDAV
+// PUT/MKCOL/MOVE/COPY/DELETE with 403 while it is unset, which would leave the
+// remote volume read-only for every DroidFS write (create, rename, delete).
+const webdavManagePermission int32 = 1 << 9
+
+const defaultAdminPermission = 0x71FF | webdavManagePermission
 
 //export alist_set_admin_password
 func alist_set_admin_password(password string) int {
@@ -192,13 +198,18 @@ func alist_set_admin_password(password string) int {
 		return errorCodeOK
 	}
 	admin.SetPassword(password)
+	// Databases created by earlier builds were provisioned without the WebDAV
+	// manage bit, so grant it to existing administrators too.
+	if admin.Permission&webdavManagePermission == 0 {
+		admin.Permission |= webdavManagePermission
+	}
 	if err := op.UpdateUser(admin); err != nil {
 		tracef("alist_set_admin_password: update admin failed: %v", err)
 		appendLog(1, fmt.Sprintf("failed to update admin user: %v", err))
 		return errorCodeFailure
 	}
 	cmd.DelAdminCacheOnline()
-	tracef("alist_set_admin_password: admin password updated")
+	tracef("alist_set_admin_password: admin password updated, permission=%d", admin.Permission)
 	return errorCodeOK
 }
 

@@ -44,6 +44,9 @@ class RemoteGocryptfsVolume private constructor(private val sessionID: Int) : En
             password: String,
             cipherRoot: String,
             volumePassword: ByteArray,
+            cacheDirPath: String,
+            tempDirPath: String,
+            cacheLimitBytes: Long,
         ): Int
 
         private external fun nativeSetLogFile(logFilePath: String)
@@ -67,6 +70,9 @@ class RemoteGocryptfsVolume private constructor(private val sessionID: Int) : En
          * @param baseUrl WebDAV base URL, e.g. "http://127.0.0.1:5244/dav/189"
          * @param user WebDAV user (the AList admin account)
          * @param cipherRoot ciphertext directory inside [baseUrl], "" for the root
+         * @param cacheDirPath directory holding the ciphertext block cache
+         * @param tempDirPath directory for the buffers of pending writes
+         * @param cacheLimitBytes upper bound of the cache, non-positive disables it
          */
         fun init(
             baseUrl: String,
@@ -75,9 +81,21 @@ class RemoteGocryptfsVolume private constructor(private val sessionID: Int) : En
             cipherRoot: String,
             volumePassword: ByteArray,
             logFilePath: String,
+            cacheDirPath: String,
+            tempDirPath: String,
+            cacheLimitBytes: Long,
         ): InitResult {
             nativeSetLogFile(logFilePath)
-            val session = nativeInit(baseUrl, user, password, cipherRoot, volumePassword)
+            val session = nativeInit(
+                baseUrl,
+                user,
+                password,
+                cipherRoot,
+                volumePassword,
+                cacheDirPath,
+                tempDirPath,
+                cacheLimitBytes,
+            )
             val result = InitResult.Builder()
             if (session < 0) {
                 result.errorCode = session

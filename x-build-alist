@@ -100,6 +100,27 @@ HTML
 
     rm -rf "$SOURCES_DIR/alistlib"
     cp -r "$WRAPPER_DIR" "$SOURCES_DIR/alistlib"
+
+    apply_patches
+}
+
+# Local fixes on top of the downloaded OpenList sources. They are stored as
+# diffs instead of being edited in place because $SOURCES_DIR is dropped and
+# re-downloaded whenever OPENLIST_TAG changes.
+apply_patches() {
+    local patch_file applied=0
+    for patch_file in "$LIB_DIR"/patches/*.patch; do
+        [ -f "$patch_file" ] || continue
+        if patch -p1 -d "$SOURCES_DIR" -R --dry-run -i "$patch_file" >/dev/null 2>&1; then
+            log "patch $(basename "$patch_file") already applied"
+            continue
+        fi
+        log "applying patch $(basename "$patch_file")"
+        patch -p1 -d "$SOURCES_DIR" -N -r - -i "$patch_file" \
+            || die "failed to apply $(basename "$patch_file")"
+        applied=$((applied + 1))
+    done
+    [ "$applied" -eq 0 ] || log "applied $applied patch(es)"
 }
 
 # DroidFS only needs the China Telecom 189 drivers (plus Local for testing).
@@ -158,6 +179,7 @@ require_tool go
 require_tool curl
 require_tool tar
 require_tool git
+require_tool patch
 
 fetch_sources
 trim_drivers

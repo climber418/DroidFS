@@ -342,6 +342,7 @@
 
     <!-- CloudDrive -->
     <string name="cloud_drive_note">189 cloud is served by the embedded AList engine: encrypted folders are decrypted on the fly, so videos stream without being downloaded first.</string>
+    <string name="cloud_drive_cache_fallback">The external cache directory is unavailable (it needs all files access); using the app-private cache instead</string>
     <string name="cloud_drive_server_hint">External AList URL (https only, empty = embedded)</string>
     <string name="cloud_drive_server_url_invalid">Invalid external AList URL: use an https address (or http://127.0.0.1 for a local server); /dav is appended automatically</string>
     <string name="cloud_drive_username_hint">189 username</string>

@@ -301,6 +301,7 @@
 
     <!-- CloudDrive -->
     <string name="cloud_drive_note">189 网盘由内嵌的 AList 引擎提供：加密目录边读边解密，视频无需先整包下载即可播放。</string>
+    <string name="cloud_drive_cache_fallback">外部缓存目录不可用（需要“所有文件访问权限”），已改用应用私有缓存</string>
     <string name="cloud_drive_server_hint">外部 AList 地址（仅支持 https，留空=使用内嵌引擎）</string>
     <string name="cloud_drive_server_url_invalid">外部 AList 地址无效：请使用 https 地址（本机服务可用 http://127.0.0.1）；会自动补全 /dav</string>
     <string name="cloud_drive_username_hint">189 账号</string>

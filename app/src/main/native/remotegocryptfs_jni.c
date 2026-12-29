@@ -39,21 +39,29 @@ Java_sushi_hardcore_droidfs_filesystems_RemoteGocryptfsVolume_00024Companion_nat
                                                                                         jstring juser,
                                                                                         jstring jpassword,
                                                                                         jstring jcipher_root,
-                                                                                        jbyteArray jvolume_password) {
+                                                                                        jbyteArray jvolume_password,
+                                                                                        jstring jcache_dir,
+                                                                                        jstring jtemp_dir,
+                                                                                        jlong jcache_limit) {
     const char *base_url_chars;
     const char *user_chars;
     const char *password_chars;
     const char *cipher_root_chars;
+    const char *cache_dir_chars;
+    const char *temp_dir_chars;
     GoString base_url = to_go_string(env, jbase_url, &base_url_chars);
     GoString user = to_go_string(env, juser, &user_chars);
     GoString password = to_go_string(env, jpassword, &password_chars);
     GoString cipher_root = to_go_string(env, jcipher_root, &cipher_root_chars);
+    GoString cache_dir = to_go_string(env, jcache_dir, &cache_dir_chars);
+    GoString temp_dir = to_go_string(env, jtemp_dir, &temp_dir_chars);
 
     GoInt volume_password_len = (GoInt) (*env)->GetArrayLength(env, jvolume_password);
     jbyte *volume_password = (*env)->GetByteArrayElements(env, jvolume_password, NULL);
     GoSlice go_volume_password = {volume_password, volume_password_len, volume_password_len};
 
-    GoInt session = gcfr_init(base_url, user, password, cipher_root, go_volume_password);
+    GoInt session = gcfr_init(base_url, user, password, cipher_root, go_volume_password,
+                              cache_dir, temp_dir, (GoInt64) jcache_limit);
 
     if (volume_password != NULL) {
         (*env)->ReleaseByteArrayElements(env, jvolume_password, volume_password, JNI_ABORT);
@@ -62,6 +70,8 @@ Java_sushi_hardcore_droidfs_filesystems_RemoteGocryptfsVolume_00024Companion_nat
     release_go_string(env, juser, user_chars);
     release_go_string(env, jpassword, password_chars);
     release_go_string(env, jcipher_root, cipher_root_chars);
+    release_go_string(env, jcache_dir, cache_dir_chars);
+    release_go_string(env, jtemp_dir, temp_dir_chars);
 
     return (jint) session;
 }

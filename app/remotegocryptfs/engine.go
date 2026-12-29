@@ -33,27 +33,30 @@ const (
 
 	// Directory listings are cached briefly: DroidFS stats an entry and then
 	// opens it right away, which would otherwise double every round trip.
-	dirListingTTL = 2 * time.Second
+	dirListingTTL = 15 * time.Second
+	// Directory IVs only change when a directory is recreated by another
+	// client, so they can be cached on disk much longer than a listing.
+	dirIVCacheTTL = 10 * time.Minute
 	// Upper bound for the directory IV cache (one entry per visited directory).
 	dirIVCacheLimit = 4096
 	// Read window used when a whole file has to be pulled (write handles).
 	bulkReadWindow = 4 << 20
-	// Streaming handles coalesce small reader requests into readahead
-	// windows so MP4 extractor reads/skips do not pay one WebDAV round trip
-	// per plaintext block.
-	readAheadMinWindow = 64 << 10
-	readAheadMaxWindow = 512 << 10
-	readAheadAmplify   = 4
+	// Streaming handles coalesce small reader requests into readahead windows
+	// aligned to the disk cache chunks so MP4 extractor reads/skips hit the
+	// cache instead of paying one WebDAV round trip per plaintext block.
+	readAheadMinWindow = cacheChunkSize
+	readAheadMaxWindow = 4 * cacheChunkSize
 	// Temporary files holding pending writes live in the app cache directory.
 	tempFilePattern = "gcfr-*.tmp"
 )
 
 type dirEntry struct {
-	name   string
-	isDir  bool
-	size   int64
-	mtime  int64
-	cipher string // ciphertext path relative to the WebDAV base
+	name       string
+	isDir      bool
+	size       int64
+	mtime      int64
+	cipher     string // ciphertext path relative to the WebDAV base
+	cipherSize int64  // ciphertext size, used as the cache identity
 }
 
 type listing struct {
@@ -65,6 +68,7 @@ type fileHandle struct {
 	plainPath string
 	cipher    string
 	size      int64
+	identity  cacheIdentity
 	fileID    []byte // nil for empty files and for handles buffered locally
 	local     *os.File
 	localPath string
@@ -79,8 +83,10 @@ type fileHandle struct {
 }
 
 type session struct {
-	fs   *webFS
-	root string
+	fs       *webFS
+	root     string
+	cache    *diskCache
+	tempDir  string
 
 	ce                 *contentenc.ContentEnc
 	nt                 *nametransform.NameTransform
@@ -141,6 +147,9 @@ func dropSession(id int) {
 	if existing != nil {
 		existing.closeAllHandles()
 		existing.ce.Wipe()
+		if existing.cache != nil {
+			existing.cache.logStats(true)
+		}
 	}
 }
 
@@ -164,9 +173,20 @@ func cleanPlainPath(plainPath string) string {
 }
 
 // openSession reads gocryptfs.conf from the remote directory, unlocks the master
-// key and registers a new session.
-func openSession(baseURL, user, pass, cipherRoot string, password []byte) (int, error) {
-	web, err := newWebFS(baseURL, user, pass)
+// key and registers a new session. cacheDir == "" disables the disk cache and
+// tempDir receives the buffers of pending writes.
+func openSession(baseURL, user, pass, cipherRoot string, password []byte,
+	cacheDir, tempDir string, cacheLimit int64) (int, error) {
+	cache := newDiskCache(cacheDir, cacheLimit)
+	if tempDir == "" {
+		tempDir = cacheDir
+	}
+	if tempDir != "" {
+		if err := os.MkdirAll(tempDir, cacheDirPermission); err != nil {
+			log.Printf("remote gocryptfs: cannot create temporary directory %s: %v", tempDir, err)
+		}
+	}
+	web, err := newWebFS(baseURL, user, pass, cache)
 	if err != nil {
 		log.Printf("remote gocryptfs: %v", err)
 		return -1, err
@@ -218,6 +238,8 @@ func openSession(baseURL, user, pass, cipherRoot string, password []byte) (int, 
 	newSession := &session{
 		fs:                 web,
 		root:               root,
+		cache:              cache,
+		tempDir:            tempDir,
 		ce:                 contentEnc,
 		nt:                 nameTransform,
 		plaintextNames:     plaintextNames,
@@ -240,6 +262,12 @@ func (s *session) readDirIV(cipherDir string) ([]byte, error) {
 	if ok {
 		return cached, nil
 	}
+	if s.cache != nil {
+		if stored, ok := s.cache.dirIVGet(cipherDir, dirIVCacheTTL); ok && len(stored) == nametransform.DirIVLen {
+			s.storeDirIV(cipherDir, stored)
+			return stored, nil
+		}
+	}
 	ivPath := joinRel(cipherDir, nametransform.DirIVFilename)
 	data, err := s.fs.readAll(ivPath, nametransform.DirIVLen+1)
 	if err != nil {
@@ -251,13 +279,31 @@ func (s *session) readDirIV(cipherDir string) ([]byte, error) {
 		log.Printf("remote gocryptfs: %v", err)
 		return nil, err
 	}
+	s.storeDirIV(cipherDir, data)
+	if s.cache != nil {
+		s.cache.dirIVPut(cipherDir, data)
+	}
+	return data, nil
+}
+
+func (s *session) storeDirIV(cipherDir string, data []byte) {
 	s.cacheMu.Lock()
 	if len(s.dirIVs) > dirIVCacheLimit {
 		s.dirIVs = make(map[string][]byte)
 	}
 	s.dirIVs[cipherDir] = data
 	s.cacheMu.Unlock()
-	return data, nil
+}
+
+// invalidateDirIV drops the cached directory IV after the directory itself was
+// created or removed. The blocks of its children are invalidated separately.
+func (s *session) invalidateDirIV(cipherDir string) {
+	s.cacheMu.Lock()
+	delete(s.dirIVs, cipherDir)
+	s.cacheMu.Unlock()
+	if s.cache != nil {
+		s.cache.invalidateDirIV(cipherDir)
+	}
 }
 
 // cipherPath translates a plaintext path into the ciphertext path relative to
@@ -322,7 +368,8 @@ func (s *session) loadListing(plainDir string) (*listing, error) {
 		if entry.IsDir || nametransform.NameType(entry.Name) != nametransform.LongNameFilename {
 			continue
 		}
-		content, err := s.fs.readAll(joinRel(cipherDir, entry.Name), maxLongNameFileSize)
+		content, err := s.fs.readAllCached(joinRel(cipherDir, entry.Name),
+			cacheIdentity{size: entry.Size, mtime: entry.ModTime.Unix()}, maxLongNameFileSize)
 		if err != nil {
 			log.Printf("remote gocryptfs: cannot read long name %s: %v", entry.Name, err)
 			continue
@@ -365,11 +412,12 @@ func (s *session) loadListing(plainDir string) (*listing, error) {
 			size = int64(s.ce.CipherSizeToPlainSize(uint64(entry.Size)))
 		}
 		entries[plainName] = dirEntry{
-			name:   plainName,
-			isDir:  entry.IsDir,
-			size:   size,
-			mtime:  entry.ModTime.Unix(),
-			cipher: joinRel(cipherDir, entry.Name),
+			name:       plainName,
+			isDir:      entry.IsDir,
+			size:       size,
+			mtime:      entry.ModTime.Unix(),
+			cipher:     joinRel(cipherDir, entry.Name),
+			cipherSize: entry.Size,
 		}
 	}
 	result := &listing{entries: entries, fetched: time.Now()}
@@ -452,6 +500,7 @@ func (s *session) open(plainPath string, flags uint32) (int, error) {
 		plainPath: cleanPlainPath(plainPath),
 		cipher:    entry.cipher,
 		size:      entry.size,
+		identity:  cacheIdentity{size: entry.cipherSize, mtime: entry.mtime},
 		existed:   true,
 	}
 	if writesRequested(flags) {
@@ -461,7 +510,7 @@ func (s *session) open(plainPath string, flags uint32) (int, error) {
 		}
 		handle.local = local
 	} else if entry.size > 0 {
-		header, err := s.fs.readRange(entry.cipher, 0, contentenc.HeaderLen)
+		header, err := s.fs.readCachedRange(entry.cipher, handle.identity, 0, contentenc.HeaderLen)
 		if err != nil {
 			log.Printf("remote gocryptfs: cannot read header of %s: %v", plainPath, err)
 			return -1, err
@@ -483,14 +532,14 @@ func writesRequested(flags uint32) bool {
 // bufferLocally downloads a whole file into a temporary file so that random
 // writes can be applied before the whole file is uploaded again on close.
 func (s *session) bufferLocally(handle *fileHandle) (*os.File, error) {
-	local, err := os.CreateTemp("", tempFilePattern)
+	local, err := os.CreateTemp(s.tempDir, tempFilePattern)
 	if err != nil {
 		log.Printf("remote gocryptfs: cannot create temp file: %v", err)
 		return nil, err
 	}
 	handle.localPath = local.Name()
 	if handle.size > 0 {
-		header, err := s.fs.readRange(handle.cipher, 0, contentenc.HeaderLen)
+		header, err := s.fs.readCachedRange(handle.cipher, handle.identity, 0, contentenc.HeaderLen)
 		if err != nil {
 			local.Close()
 			os.Remove(handle.localPath)
@@ -559,7 +608,8 @@ func (s *session) readRemote(handle *fileHandle, offset uint64, dst []byte) (int
 	lastBlock := blocks[len(blocks)-1].BlockNo
 	cipherStart := s.ce.BlockNoToCipherOff(firstBlock)
 	cipherEnd := s.ce.BlockNoToCipherOff(lastBlock) + s.ce.CipherBS()
-	cipherText, err := s.fs.readRange(handle.cipher, int64(cipherStart), int64(cipherEnd-cipherStart))
+	cipherText, err := s.fs.readCachedRange(handle.cipher, handle.identity,
+		int64(cipherStart), int64(cipherEnd-cipherStart))
 	if err != nil {
 		log.Printf("remote gocryptfs: cannot read %s at %d: %v", handle.plainPath, cipherStart, err)
 		return 0, err
@@ -622,32 +672,36 @@ func (s *session) readCached(id int, handle *fileHandle, offset uint64, dst []by
 		return n, nil
 	}
 
-	// Miss: refill a window starting at the requested offset. Amplify small
-	// requests, but never fetch past EOF or beyond the maximum window.
-	window := uint64(len(dst))
-	if amplified := window * readAheadAmplify; amplified > window {
-		window = amplified
+	// Refill a window that starts at a cache chunk boundary so the fetched
+	// bytes line up with the chunks stored on disk.
+	windowStart := offset - offset%cacheChunkSize
+	window := requestEnd - windowStart
+	if window < uint64(readAheadMinWindow) {
+		window = uint64(readAheadMinWindow)
 	}
-	if window < readAheadMinWindow {
-		window = readAheadMinWindow
+	if window > uint64(readAheadMaxWindow) {
+		window = uint64(readAheadMaxWindow)
 	}
-	if window > readAheadMaxWindow {
-		window = readAheadMaxWindow
-	}
-	if remaining := uint64(handle.size) - offset; window > remaining {
+	if remaining := uint64(handle.size) - windowStart; window > remaining {
 		window = remaining
 	}
 	buffer := make([]byte, window)
-	n, err := s.readRemote(handle, offset, buffer)
+	n, err := s.readRemote(handle, windowStart, buffer)
 	if err != nil {
 		return 0, err
 	}
 	if n == 0 {
 		return 0, nil
 	}
-	handle.raOffset = offset
+	handle.raOffset = windowStart
 	handle.raBuf = buffer[:n]
-	return copy(dst, handle.raBuf), nil
+	skip := offset - windowStart
+	if skip >= uint64(n) {
+		log.Printf("remote gocryptfs: readahead of %s stopped at %d, requested %d",
+			handle.plainPath, windowStart+uint64(n), offset)
+		return 0, nil
+	}
+	return copy(dst, handle.raBuf[skip:]), nil
 }
 
 func (s *session) write(id int, offset uint64, src []byte) (int, error) {
@@ -698,7 +752,7 @@ func (s *session) create(plainPath string, flags uint32) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	local, err := os.CreateTemp("", tempFilePattern)
+	local, err := os.CreateTemp(s.tempDir, tempFilePattern)
 	if err != nil {
 		log.Printf("remote gocryptfs: cannot create temp file: %v", err)
 		return -1, err
@@ -790,9 +844,9 @@ func (s *session) upload(handle *fileHandle) error {
 			return err
 		}
 	}
-	if len(plain) == 0 {
-		return s.fs.writeFile(handle.cipher, nil)
-	}
+	// gocryptfs files always start with a header, even when they hold no data.
+	// Writing it for empty files matters for remote backends that reject a
+	// zero length upload (the 189 driver answers 500 "actual =0 EOF").
 	blockSize := int(s.ce.PlainBS())
 	blocks := make([][]byte, 0, (len(plain)+blockSize-1)/blockSize)
 	for offset := 0; offset < len(plain); offset += blockSize {
@@ -882,6 +936,8 @@ func (s *session) mkdir(plainPath string) error {
 			return err
 		}
 	}
+	// A recreated directory may reuse a ciphertext path whose IV was cached.
+	s.invalidateDirIV(cipherPath)
 	s.invalidate(s.parentPlainPath(plainPath))
 	return nil
 }
@@ -906,6 +962,7 @@ func (s *session) rmdir(plainPath string) error {
 			log.Printf("remote gocryptfs: cannot delete long name of %s: %v", plainPath, err)
 		}
 	}
+	s.invalidateDirIV(entry.cipher)
 	s.invalidate(s.parentPlainPath(plainPath))
 	return nil
 }

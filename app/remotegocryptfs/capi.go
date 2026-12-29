@@ -82,7 +82,8 @@ func modeOf(isDir bool) int {
 }
 
 //export gcfr_init
-func gcfr_init(baseURL string, user string, pass string, cipherRoot string, password []byte) int {
+func gcfr_init(baseURL string, user string, pass string, cipherRoot string, password []byte,
+	cacheDir string, tempDir string, cacheLimit int64) int {
 	// These strings alias JNI-owned UTF storage that is released when the
 	// native call returns, while the WebDAV client and session retain them for
 	// their whole lifetime. Copy at the boundary to avoid use-after-free.
@@ -90,14 +91,17 @@ func gcfr_init(baseURL string, user string, pass string, cipherRoot string, pass
 	user = strings.Clone(user)
 	pass = strings.Clone(pass)
 	cipherRoot = strings.Clone(cipherRoot)
+	cacheDir = strings.Clone(cacheDir)
+	tempDir = strings.Clone(tempDir)
 	// The password slice also aliases the JNI byte array; detach it before it
 	// travels into key derivation.
 	password = bytes.Clone(password)
-	sessionID, err := openSession(baseURL, user, pass, cipherRoot, password)
+	sessionID, err := openSession(baseURL, user, pass, cipherRoot, password, cacheDir, tempDir, cacheLimit)
 	if err != nil {
 		log.Printf("remote gocryptfs: session init failed: %v", err)
 	} else {
-		log.Printf("gcfr_init ok: sessionID=%d", sessionID)
+		log.Printf("gcfr_init ok: sessionID=%d cache=%q temp=%q limit=%d",
+			sessionID, cacheDir, tempDir, cacheLimit)
 	}
 	return sessionID
 }

@@ -1,0 +1,46 @@
+From: DroidFS <noreply@localhost>
+Subject: [PATCH] 189pc: support zero length uploads
+
+The stream and fast upload paths always read one part of partSize(0), which
+defaults to 10 MiB, so an empty file fails with
+
+    failed to read all data: (expect =10485760, actual =0) EOF
+
+and the WebDAV layer answers 500. DroidFS used to hit this whenever a new empty
+file was created inside a 189 backed volume (an empty gocryptfs file still needs
+its 18 byte header, but plain empty files are still possible through the
+WebDAV mount).
+
+The old upload path only creates and commits the file entry, which handles zero
+length files, so route empty uploads there for every upload method.
+
+---
+ drivers/189pc/driver.go | 15 ++++++++++-----
+ 1 file changed, 9 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/189pc/driver.go b/drivers/189pc/driver.go
+--- a/drivers/189pc/driver.go
++++ b/drivers/189pc/driver.go
+@@ -449,13 +449,19 @@ func (y *Cloud189PC) Put(ctx context.Context, dstDir model.Obj, stream model.Fil
+ 		}()
+ 	}
+ 
++	// DroidFS patch: the stream and fast upload paths always read one part of
++	// partSize(0) (10 MiB), so an empty file fails with
++	// "failed to read all data: (expect =10485760, actual =0) EOF" and WebDAV
++	// answers 500. The old upload path only creates and commits the entry, which
++	// handles zero length files.
++	if stream.GetSize() == 0 {
++		return y.OldUpload(ctx, dstDir, stream, up, isFamily, overwrite)
++	}
++
+ 	switch uploadMethod {
+ 	case "rapid":
+ 		return y.FastUpload(ctx, dstDir, stream, up, isFamily, overwrite)
+ 	case "stream":
+-		if stream.GetSize() == 0 {
+-			return y.FastUpload(ctx, dstDir, stream, up, isFamily, overwrite)
+-		}
+ 		fallthrough
+ 	default:
+ 		return y.StreamUpload(ctx, dstDir, stream, up, isFamily, overwrite)
